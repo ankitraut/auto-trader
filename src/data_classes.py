@@ -20,3 +20,4 @@ class TradingAccount(BaseModel):
 
     client_id: str
     capital: int
+
