@@ -7,6 +7,9 @@ import inspect
 from src.enums.trade_type import TraderType
 from src.strategy.abstract_strategy import Strategy
 from src.logging_config import get_logger
+from src.trader.kite_broker import KiteBroker
+from src.trader.portfolio_manager import PortfolioManager
+from src.database.db_manager import DatabaseManager
 
 
 class Trader:
@@ -16,14 +19,21 @@ class Trader:
         self,
         capital: int,
         strategy: Strategy,
+        broker: KiteBroker,
+        db_path: str = "trader.db",
         trader_type: Optional[TraderType] = TraderType.PAPER,
         name: str = "AutoTrader",
     ) -> None:
         """Constructor Method"""
         self.capital = capital
         self.strategy = strategy
+        self.broker = broker
         self.trader_type = trader_type
         self.name = name
+
+        # DB and Portfolio Setup
+        self.db = DatabaseManager(db_path)
+        self.portfolio = PortfolioManager(self.db)
 
         # Runtime scheduler fields
         self._task: Optional[asyncio.Task] = None
@@ -41,11 +51,27 @@ class Trader:
         method = getattr(self.strategy, "generate_signal")
         try:
             self.logger.debug("Calling strategy.generate_signal")
+            
+            # Prepare context
+            from src.strategy.context import StrategyContext
+            context = StrategyContext(
+                market_data={}, # This should be populated with live data from broker
+                capital=self.capital,
+                positions=self.portfolio.get_portfolio_summary()
+            )
+
             if inspect.iscoroutinefunction(method):
-                await method()
+                signal = await method(context)
             else:
                 loop = asyncio.get_running_loop()
-                await loop.run_in_executor(None, method)
+                signal = await loop.run_in_executor(None, method, context)
+            
+            self.logger.info(f"Strategy generated signal: {signal}")
+            # Handle signal (Place orders)
+            if signal != "HOLD":
+                # order = self.broker.place_order(...)
+                # self.portfolio.on_trade_executed(...)
+                pass
             self.logger.debug("Strategy.generate_signal completed")
         except Exception:
             self.logger.exception("Exception while executing strategy.generate_signal")
